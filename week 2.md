@@ -381,6 +381,243 @@ The TO_CHAR function changes the order date into a string format and extracts th
 
 ## Part B - Runner and Customer Experience
 
-**Question 1**:
+**Question 1**: How many runners signed up for each 1 week period? (week starts 2021-01-01)
 
+```sql
+SELECT
+	DATE(DATE_BIN('1 week', registration_date, '2021-01-01')) AS week_beginning,
+	COUNT(*) AS number_of_runners
+FROM pizza_runner.runners
+GROUP BY 
+	week_beginning
+ORDER BY 
+	week_beginning;
+```
 
+|week_beginning|number_of_runners|
+|--------------|-----------------|
+|2021-01-01|2|
+|2021-01-08|1|
+|2021-01-15|1|
+
+The DATE_BIN function allows you to create bins in intervals of your choosing, in this case 1 week. The DATE function removed the time from the week_beginning column. Half of the runners signed up in the first week of business.
+
+\
+**Question 2**: What was the average time in minutes it took for each runner to arrive at the Pizza Runner HQ to pickup the order?
+
+```sql
+WITH cleaned_runner_orders AS
+	(SELECT 
+		order_id,
+		runner_id,
+		CAST(NULLIF(pickup_time ,'null') AS timestamp) AS pickup_time,
+		CASE WHEN distance = 'null' THEN NULL
+		ELSE CAST(RTRIM(distance, 'km') AS float)
+		END AS distance,
+		CASE WHEN duration = 'null' THEN NULL
+		ELSE CAST(SPLIT_PART(duration,'m',1) AS float)
+		END AS duration,
+		CASE WHEN cancellation = 'null' THEN NULL 
+		WHEN cancellation = '' THEN NULL 
+		ELSE cancellation
+		END AS cancellation
+	FROM pizza_runner.runner_orders),
+delivered_time_to_pickup AS
+	(SELECT
+		DISTINCT co.order_id,
+		runner_id,
+		pickup_time - order_time AS time_to_pickup
+	FROM pizza_runner.customer_orders co 
+	JOIN cleaned_runner_orders AS ro
+	ON co.order_id = ro.order_id 
+	WHERE cancellation IS NULL)
+SELECT 
+	runner_id,
+	EXTRACT('minute' FROM AVG(time_to_pickup)) AS avg_mins_to_pickup
+FROM delivered_time_to_pickup 
+GROUP BY 
+	runner_id;
+```
+
+|runner_id|avg_mins_to_pickup|
+|---------|------------------|
+|1|14|
+|2|20|
+|3|10|
+
+Time to pickup was assumed as the time between when the order was placed and when the runner picked up the order. The data is not available to take into consideration if the runner arrives before the pizza is ready. Order time was subtracted from pickup time to get the time to pickup. Each runners deliveries were averaged and the EXTRACT function was used to just show minutes. Runner 3 has the quickest average time to pickup, however they have only had one completed delivery. Runner 2 takes the longest to pickup orders.
+
+\
+**Question 3**: Is there any relationship between the number of pizzas and how long the order takes to prepare?
+
+```sql
+WITH cleaned_runner_orders AS
+	(SELECT 
+		order_id,
+		runner_id,
+		CAST(NULLIF(pickup_time ,'null') AS timestamp) AS pickup_time,
+		CASE WHEN distance = 'null' THEN NULL
+		ELSE CAST(RTRIM(distance, 'km') AS float)
+		END AS distance,
+		CASE WHEN duration = 'null' THEN NULL
+		ELSE CAST(SPLIT_PART(duration,'m',1) AS float)
+		END AS duration,
+		CASE WHEN cancellation = 'null' THEN NULL 
+		WHEN cancellation = '' THEN NULL 
+		ELSE cancellation
+		END AS cancellation
+	FROM pizza_runner.runner_orders)
+SELECT
+	COUNT(*) AS number_of_pizza,
+	co.order_id,
+	pickup_time - order_time AS time_to_pickup
+FROM pizza_runner.customer_orders AS co
+JOIN cleaned_runner_orders AS ro
+ON co.order_id = ro.order_id 
+WHERE cancellation IS NULL
+GROUP BY 
+	co.order_id, 
+	pickup_time, 
+	order_time
+ORDER BY 
+	number_of_pizza DESC;
+```
+
+|number_of_pizza|order_id|time_to_pickup|
+|---------------|--------|--------------|
+|3|4|00:29:17|
+|2|3|00:21:14|
+|2|10|00:15:31|
+|1|7|00:10:16|
+|1|8|00:20:29|
+|1|5|00:10:28|
+|1|2|00:10:02|
+|1|1|00:10:32|
+
+This query is similar to the query in the previous question, subtracting order time from pickup time to understand how long it takes for the pizzas to be prepared. The more pizzas there are in an order, the longer the preparation time usually is. Again, the data is not available to tell if any of this time is from waiting for the runner to arrive to pick up the pizzas.
+
+\
+**Question 4**: What was the average distance travelled for each customer?
+
+```sql
+WITH cleaned_runner_orders AS
+	(SELECT 
+		order_id,
+		runner_id,
+		CAST(NULLIF(pickup_time ,'null') AS timestamp) AS pickup_time,
+		CASE WHEN distance = 'null' THEN NULL
+		ELSE CAST(RTRIM(distance, 'km') AS float)
+		END AS distance,
+		CASE WHEN duration = 'null' THEN NULL
+		ELSE CAST(SPLIT_PART(duration,'m',1) AS float)
+		END AS duration,
+		CASE WHEN cancellation = 'null' THEN NULL 
+		WHEN cancellation = '' THEN NULL 
+		ELSE cancellation
+		END AS cancellation
+	FROM pizza_runner.runner_orders)
+SELECT
+	customer_id,
+	ROUND(AVG(distance):: numeric, 2) AS avg_distance
+FROM pizza_runner.customer_orders AS co
+JOIN cleaned_runner_orders AS ro
+ON co.order_id = ro.order_id 
+WHERE cancellation IS NULL
+GROUP BY 
+	customer_id;
+```
+
+|customer_id|avg_distance|
+|-----------|------------|
+|101|20.00|
+|102|16.73|
+|103|23.40|
+|104|10.00|
+|105|25.00|
+
+The average distance is CAST to numeric to allow the ROUND function to work. Customer average distances have been below 30 km. Distances may differ as customers may be ordering from a different location, or the runner takes a different route than last time. 
+
+\
+**Question 5**: What was the difference between the longest and shortest delivery times for all orders?
+
+```sql
+WITH cleaned_runner_orders AS
+	(SELECT 
+		order_id,
+		runner_id,
+		CAST(NULLIF(pickup_time ,'null') AS timestamp) AS pickup_time,
+		CASE WHEN distance = 'null' THEN NULL
+		ELSE CAST(RTRIM(distance, 'km') AS float)
+		END AS distance,
+		CASE WHEN duration = 'null' THEN NULL
+		ELSE CAST(SPLIT_PART(duration,'m',1) AS float)
+		END AS duration,
+		CASE WHEN cancellation = 'null' THEN NULL 
+		WHEN cancellation = '' THEN NULL 
+		ELSE cancellation
+		END AS cancellation
+	FROM pizza_runner.runner_orders)
+SELECT
+	MAX(EXTRACT(minutes FROM pickup_time - order_time) + duration) -  MIN(EXTRACT(minutes FROM pickup_time - order_time) + duration) AS difference
+FROM pizza_runner.customer_orders AS co
+JOIN cleaned_runner_orders AS ro 
+ON co.order_id = ro.order_id
+WHERE cancellation IS NULL;
+```
+
+|difference|
+|----------|
+|44.0|
+
+An assumption was made in this question for delivery time to mean from when the pizza was ordered to when the pizza arrived at the drop off destination. Duration was therefore added to the time to pickup. The EXTRACT function put time to pick up in minutes to add to duration. Subtracting the MIN from the MAX gave the difference in delivery time. There was a difference of 44 minutes. This could be because of the orders with more pizzas taking longer to prepare or due to the distance of the customer from the HQ.
+
+\
+**Question 6**: What was the average speed for each runner for each delivery and do you notice any trend for these values?
+
+```sql
+WITH cleaned_runner_orders AS
+	(SELECT 
+		order_id,
+		runner_id,
+		CAST(NULLIF(pickup_time ,'null') AS timestamp) AS pickup_time,
+		CASE WHEN distance = 'null' THEN NULL
+		ELSE CAST(RTRIM(distance, 'km') AS float)
+		END AS distance,
+		CASE WHEN duration = 'null' THEN NULL
+		ELSE CAST(SPLIT_PART(duration,'m',1) AS float)
+		END AS duration,
+		CASE WHEN cancellation = 'null' THEN NULL 
+		WHEN cancellation = '' THEN NULL 
+		ELSE cancellation
+		END AS cancellation
+	FROM pizza_runner.runner_orders)
+SELECT
+	DISTINCT co.order_id,
+	runner_id,
+	ROUND(distance::numeric/duration::numeric, 2) AS speed
+FROM pizza_runner.customer_orders AS co
+JOIN cleaned_runner_orders AS ro 
+ON co.order_id = ro.order_id
+WHERE cancellation IS NULL
+ORDER BY 
+	runner_id, 
+	co.order_id;
+```
+
+|order_id|runner_id|speed|
+|--------|---------|-----|
+|1|1|0.63|
+|2|1|0.74|
+|3|1|0.67|
+|10|1|1.00|
+|4|2|0.59|
+|7|2|1.00|
+|8|2|1.56|
+|5|3|0.67|
+
+Dividing distance by duration(time) gave the speed for this query. As the runner undertakes more deliveries, their speed tends to increase. This could be because the runner is more comfortable with the roads around the HQ. 
+
+\
+**Question 7**: What is the successful delivery percentage for each runner?
+
+```sql
